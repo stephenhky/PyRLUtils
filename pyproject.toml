@@ -25,14 +25,14 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
 ]
-dependencies = ["numpy", "npdict>=0.0.7", "typing-extensions"]
+dependencies = ["numpy", "typing-extensions"]
 
 [project.urls]
 Repository = "https://github.com/stephenhky/PyRLUtils"
 Issues = "https://github.com/stephenhky/PyRLUtils/issues"
 
 [tool.setuptools]
-packages = ["pyrlutils", "pyrlutils.bandit", "pyrlutils.openai", "pyrlutils.dp", "pyrlutils.td", "pyrlutils.helpers"]
+packages = ["pyrlutils", "pyrlutils.bandit", "pyrlutils.gym", "pyrlutils.dp", "pyrlutils.td", "pyrlutils.helpers"]
 zip-safe = false
 package-dir = {"" = "src"}
 

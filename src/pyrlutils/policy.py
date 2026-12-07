@@ -1,152 +1,188 @@
-
-from abc import ABC, abstractmethod
-from typing import Union, Annotated
+from typing import Any, Mapping, Optional, Protocol, Sequence, TypeVar, Union, runtime_checkable, TYPE_CHECKING
 from warnings import warn
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
-from .state import State, DiscreteState, DiscreteStateValueType
-from .action import Action, DiscreteActionValueType
+from .spaces import DiscreteSpace, DiscreteValue
 
-
-class Policy(ABC):
-    @abstractmethod
-    def get_action(self, state: State) -> Action:
-        raise NotImplementedError()
-
-    @abstractmethod
-    def get_action_value(self, state: State) -> DiscreteActionValueType:
-        raise NotImplementedError()
-
-    def __call__(self, state: State) -> Action:
-        return self.get_action(state)
-
-    @property
-    @abstractmethod
-    def is_stochastic(self) -> bool:
-        raise NotImplementedError()
+if TYPE_CHECKING:
+    from .critic import ActionValueCritic
 
 
-class DeterministicPolicy(Policy):
-    @abstractmethod
-    def add_deterministic_rule(self, *args, **kwargs):
-        raise NotImplementedError()
-
-    @property
-    def is_stochastic(self) -> bool:
-        return False
+S = TypeVar("S")
+A = TypeVar("A")
 
 
-class DiscreteDeterminsticPolicy(DeterministicPolicy):
-    def __init__(self, actions_dict: dict[DiscreteActionValueType, Action]):
-        self.state_to_action = {}
-        self.actions_dict = actions_dict
+@runtime_checkable
+class Policy(Protocol[S, A]):
+    """Inference-only policy protocol mapping states to action values."""
 
-    def add_deterministic_rule(
-            self,
-            state_value: DiscreteStateValueType,
-            action_value: DiscreteActionValueType
-    ) -> None:
-        if state_value in self.state_to_action:
-            warn('State value {} exists in rule; it will be replaced.'.format(state_value))
-        self.state_to_action[state_value] = action_value
+    def sample(self, state: S) -> A:
+        ...
 
-    def get_action_value(
-            self,
-            state_value: DiscreteStateValueType
-    ) -> DiscreteActionValueType:
-        return self.state_to_action.get(state_value)
-
-    def get_action(self, state: DiscreteState) -> Action:
-        return self.actions_dict[self.get_action_value(state.state_value)]
-
-    def __eq__(self, other) -> bool:
-        if len(self.state_to_action) != len(set(self.state_to_action.keys()).union(other.state_to_action.keys())):
-            return False
-        if len(self.actions_dict) != len(set(self.actions_dict.keys()).union(other.actions_dict.keys())):
-            return False
-        for action in self.actions_dict.keys():
-            if self.actions_dict[action] != other.actions_dict[action]:
-                return False
-        for state in self.state_to_action.keys():
-            if self.state_to_action[state] != other.state_to_action[state]:
-                return False
-        return True
+    def greedy(self, state: S) -> A:
+        ...
 
 
-class DiscreteContinuousPolicy(DeterministicPolicy):
-    @abstractmethod
-    def get_action(self, state: State) -> Action:
-        raise NotImplementedError()
+@runtime_checkable
+class TrainablePolicy(Policy[S, A], Protocol[S, A]):
+    """Policy protocol supporting gradient/score-function updates (e.g. REINFORCE, Actor-Critic).
+
+    External frameworks (such as PyTorch) can implement `sample`, `greedy`, and `update`
+    without requiring `pyrlutils` to depend on that framework.
+    """
+
+    def update(
+        self,
+        states: Sequence[S],
+        actions: Sequence[A],
+        weights: NDArray[np.float64],
+    ) -> Optional[float]:
+        ...
 
 
-class StochasticPolicy(Policy):
-    @abstractmethod
-    def get_probability(self, *args, **kwargs) -> float:
-        raise NotImplementedError()
+class TabularPolicy:
+    """Discrete policy supporting both deterministic and stochastic action distributions.
 
-    @property
-    def is_stochastic(self) -> bool:
-        return True
+    Decoupled from environment transition closures: maps state values directly to action values.
+    """
 
-
-class DiscreteStochasticPolicy(StochasticPolicy):
-    def __init__(self, actions_dict: dict[DiscreteActionValueType, Action]):
-        self.state_to_action = {}
-        self.actions_dict = actions_dict
-
-    def add_stochastic_rule(
-            self,
-            state_value: DiscreteStateValueType,
-            action_values: list[DiscreteActionValueType],
-            probs: Union[list[float], Annotated[NDArray[np.float64], "1D Array"]] = None
+    def __init__(
+        self,
+        distributions: Optional[Mapping[DiscreteValue, Mapping[DiscreteValue, float]]] = None,
+        rng: Optional[np.random.Generator] = None,
     ):
-        if probs is not None:
-            assert len(action_values) == len(probs)
-            probs = np.array(probs)
+        self._distributions: dict[DiscreteValue, dict[DiscreteValue, float]] = {}
+        self._rng = rng or np.random.default_rng()
+        if distributions is not None:
+            for state, action_probs in distributions.items():
+                actions = list(action_probs.keys())
+                probs = list(action_probs.values())
+                self.set_distribution(state, actions, probs)
+
+    @classmethod
+    def from_deterministic(
+        cls,
+        state_to_action: Mapping[DiscreteValue, DiscreteValue],
+        rng: Optional[np.random.Generator] = None,
+    ) -> "TabularPolicy":
+        policy = cls(rng=rng)
+        for state, action in state_to_action.items():
+            policy.set_deterministic(state, action)
+        return policy
+
+    @classmethod
+    def uniform(
+        cls,
+        state_space: DiscreteSpace,
+        action_space: DiscreteSpace,
+        rng: Optional[np.random.Generator] = None,
+    ) -> "TabularPolicy":
+        policy = cls(rng=rng)
+        actions = list(action_space.values)
+        for state in state_space.values:
+            policy.set_distribution(state, actions)
+        return policy
+
+    def set_deterministic(self, state: DiscreteValue, action: DiscreteValue, warn_overwrite: bool = False) -> None:
+        if warn_overwrite and state in self._distributions:
+            warn(f"State value {state!r} exists in policy; it will be replaced.")
+        self._distributions[state] = {action: 1.0}
+
+    def set_distribution(
+        self,
+        state: DiscreteValue,
+        actions: Sequence[DiscreteValue],
+        probs: Optional[ArrayLike] = None,
+        warn_overwrite: bool = False,
+    ) -> None:
+        if len(actions) == 0:
+            raise ValueError("At least one action must be provided.")
+        if probs is None:
+            prob_arr = np.full(len(actions), 1.0 / len(actions), dtype=np.float64)
         else:
-            probs = np.repeat(1./len(action_values), len(action_values))
+            prob_arr = np.asarray(probs, dtype=np.float64)
+            if prob_arr.ndim != 1 or len(prob_arr) != len(actions):
+                raise ValueError("`probs` must be a 1D sequence matching the length of `actions`.")
+            if np.any(prob_arr < 0.0):
+                raise ValueError("Action probabilities must be non-negative.")
+            total = float(prob_arr.sum())
+            if total <= 0.0:
+                raise ValueError("Action probabilities must sum to a positive number.")
+            prob_arr = prob_arr / total
 
-        if state_value in self.state_to_action:
-            warn('State value {} exists in rule; it will be replaced.'.format(state_value))
-        self.state_to_action[state_value] = {
-            action_value: prob
-            for action_value, prob in zip(action_values, probs)
-        }
+        if warn_overwrite and state in self._distributions:
+            warn(f"State value {state!r} exists in policy; it will be replaced.")
+        self._distributions[state] = {action: float(p) for action, p in zip(actions, prob_arr)}
 
-    def get_probability(
-            self,
-            state_value: DiscreteStateValueType,
-            action_value: DiscreteActionValueType
-    ) -> float:
-        if state_value not in self.state_to_action:
-            return 0.0
-        if action_value in self.state_to_action[state_value]:
-            return self.state_to_action[state_value][action_value]
-        else:
-            return 0.0
+    @property
+    def is_stochastic(self) -> bool:
+        return any(sum(1 for p in dist.values() if p > 0.0) > 1 for dist in self._distributions.values())
 
-    def get_action_value(self, state: State) -> DiscreteActionValueType:
-        allowed_actions = list(self.state_to_action[state].keys())
-        probs = np.array(list(self.state_to_action[state].values()))
-        sumprobs = np.sum(probs)
-        return np.random.choice(allowed_actions, p=probs/sumprobs)
+    @property
+    def distributions(self) -> dict[DiscreteValue, dict[DiscreteValue, float]]:
+        return self._distributions
 
-    def get_action(self, state: DiscreteState) -> Action:
-        return self.actions_dict[self.get_action_value(state.state_value)]
+    def get_probability(self, state: DiscreteValue, action: DiscreteValue) -> float:
+        return self._distributions.get(state, {}).get(action, 0.0)
+
+    def sample(self, state: DiscreteValue) -> DiscreteValue:
+        dist = self._distributions[state]
+        actions = list(dist.keys())
+        if len(actions) == 1:
+            return actions[0]
+        probs = np.array(list(dist.values()), dtype=np.float64)
+        probs /= probs.sum()
+        idx = int(self._rng.choice(len(actions), p=probs))
+        return actions[idx]
+
+    def greedy(self, state: DiscreteValue) -> DiscreteValue:
+        dist = self._distributions[state]
+        return max(dist.items(), key=lambda kv: kv[1])[0]
+
+    def __call__(self, state: DiscreteValue) -> DiscreteValue:
+        return self.sample(state)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, TabularPolicy):
+            return False
+        if set(self._distributions.keys()) != set(other._distributions.keys()):
+            return False
+        for state, dist in self._distributions.items():
+            other_dist = other._distributions[state]
+            all_actions = set(dist.keys()) | set(other_dist.keys())
+            for action in all_actions:
+                if not np.isclose(dist.get(action, 0.0), other_dist.get(action, 0.0)):
+                    return False
+        return True
 
 
-class ContinuousStochasticPolicy(StochasticPolicy):
-    @abstractmethod
-    def get_probability(
-            self,
-            state_value: Union[float, Annotated[NDArray[np.float64], "1D Array"]],
-            action_value: DiscreteActionValueType,
-            value: Union[float, Annotated[NDArray[np.float64], "1D Array"]]
-    ) -> float:
-        raise NotImplementedError()
+class EpsilonGreedyPolicy:
+    """Epsilon-greedy behavior policy backed by any ActionValueCritic."""
 
+    def __init__(
+        self,
+        q_critic: "ActionValueCritic",
+        action_space: DiscreteSpace,
+        epsilon: float = 0.1,
+        rng: Optional[np.random.Generator] = None,
+    ):
+        self.q_critic = q_critic
+        self.action_space = action_space
+        self.epsilon = epsilon
+        self._rng = rng or np.random.default_rng()
 
-DiscretePolicy = Union[DiscreteDeterminsticPolicy, DiscreteStochasticPolicy]
-ContinuousPolicy = Union[ContinuousStochasticPolicy]
+    def greedy(self, state: Any) -> DiscreteValue:
+        q_values = np.asarray(self.q_critic.predict(state), dtype=np.float64)
+        best_idx = int(np.argmax(q_values))
+        return self.action_space.value_at(best_idx)
+
+    def sample(self, state: Any, epsilon: Optional[float] = None) -> DiscreteValue:
+        eps = self.epsilon if epsilon is None else epsilon
+        if float(self._rng.random()) <= eps:
+            return self.action_space.sample(self._rng)
+        return self.greedy(state)
+
+    def __call__(self, state: Any) -> DiscreteValue:
+        return self.sample(state)

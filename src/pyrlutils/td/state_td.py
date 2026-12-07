@@ -1,111 +1,179 @@
-
-from typing import Annotated
+from collections import deque
+from typing import Optional
 
 import numpy as np
-from npdict import NumpyNDArrayWrappedDict
+from numpy.typing import NDArray
 
-from .utils import decay_schedule, TimeDifferencePathElements, AbstractStateValueFunctionTemporalDifferenceLearner
+from ..critic import StateValueCritic, TabularStateCritic
+from ..env import Environment
+from ..policy import Policy
+from ..spaces import DiscreteSpace
+from ..trajectory import Transition
+from .base import BaseTDLearner
 
 
-class SingleStepTemporalDifferenceLearner(AbstractStateValueFunctionTemporalDifferenceLearner):
+class TD0Learner(BaseTDLearner):
+    """Single-step TD(0) state-value prediction learner with pluggable StateValueCritic."""
+
+    def __init__(
+        self,
+        env: Environment,
+        policy: Policy,
+        gamma: float = 1.0,
+        init_alpha: float = 0.5,
+        min_alpha: float = 0.01,
+        alpha_decay_ratio: float = 0.3,
+        v_critic: Optional[StateValueCritic] = None,
+        max_steps_per_episode: Optional[int] = None,
+        rng: Optional[np.random.Generator] = None,
+    ):
+        super().__init__(
+            env=env,
+            gamma=gamma,
+            init_alpha=init_alpha,
+            min_alpha=min_alpha,
+            alpha_decay_ratio=alpha_decay_ratio,
+            max_steps_per_episode=max_steps_per_episode,
+            rng=rng,
+        )
+        self.policy = policy
+        self._initial_v_critic = v_critic
+
+    def _make_critic(self) -> StateValueCritic:
+        if self._initial_v_critic is not None:
+            return self._initial_v_critic
+        if not isinstance(self.env.state_space, DiscreteSpace):
+            raise TypeError(
+                "A custom `v_critic` must be provided when `env.state_space` is not a DiscreteSpace."
+            )
+        return TabularStateCritic(self.env.state_space)
+
     def learn(
-            self,
-            episodes: int
-    ) -> tuple[Annotated[NumpyNDArrayWrappedDict, "1D Array"], Annotated[NumpyNDArrayWrappedDict, "2D Array"]]:
-        V = NumpyNDArrayWrappedDict(
-            [self._state.get_all_possible_state_values()],
-            default_initial_value=0.0
-        )
-        V_track = NumpyNDArrayWrappedDict(
-            [list(range(episodes)), self._state.get_all_possible_state_values()],
-            default_initial_value=0.0
-        )
-        V_array, V_track_array = V.to_numpy(), V_track.to_numpy()
-        alphas = decay_schedule(
-            self.init_alpha, self.min_alpha, self.alpha_decay_ratio, episodes
+        self,
+        episodes: int,
+        track: bool = True,
+    ) -> tuple[StateValueCritic, Optional[NDArray[np.float64]]]:
+        v_critic = self._make_critic()
+        alphas = self._make_alpha_schedule(episodes)
+        is_tabular = isinstance(v_critic, TabularStateCritic)
+        v_track = (
+            np.zeros((episodes, len(v_critic.values)), dtype=np.float64) if (track and is_tabular) else None
         )
 
-        for i in range(episodes):
-            self._state.state_index = self.initial_state_index
-            done = False
-            while not done:
-                old_state_value = self._state.state_value
-                action_value = self.policy.get_action_value(self._state.state_value)
-                action_func = self._actions_dict[action_value]
-                self._state = action_func(self._state)
-                new_state_value = self._state.state_value
-                reward = self._indrewardfcn(old_state_value, action_value, new_state_value)
-                done = self._state.is_terminal
+        for ep in range(episodes):
+            state = self.env.reset()
+            alpha = float(alphas[ep])
+            steps = 0
 
-                td_target = reward + self.gamma * V[new_state_value] * (not done)
-                td_error = td_target - V[old_state_value]
-                V[old_state_value] = V[old_state_value] + alphas[i] * td_error
+            while self.max_steps_per_episode is None or steps < self.max_steps_per_episode:
+                action = self.policy.sample(state)
+                next_state, reward, terminated = self.env.step(action)
+                bootstrap = 0.0 if terminated else self.gamma * float(v_critic.predict(next_state))
+                td_target = float(reward) + bootstrap
+                v_critic.update(state, td_target, alpha=alpha)
 
-            V_track_array[i, :] = V_array
+                state = next_state
+                steps += 1
+                if terminated:
+                    break
 
-        return V, V_track
+            if v_track is not None and isinstance(v_critic, TabularStateCritic):
+                v_track[ep] = v_critic.values
+
+        return v_critic, v_track
 
 
-class MultipleStepTemporalDifferenceLearner(AbstractStateValueFunctionTemporalDifferenceLearner):
+class NStepTDLearner(TD0Learner):
+    """N-step Temporal Difference state-value prediction learner."""
+
+    def __init__(
+        self,
+        env: Environment,
+        policy: Policy,
+        n_steps: int = 3,
+        gamma: float = 1.0,
+        init_alpha: float = 0.5,
+        min_alpha: float = 0.01,
+        alpha_decay_ratio: float = 0.3,
+        v_critic: Optional[StateValueCritic] = None,
+        max_steps_per_episode: Optional[int] = None,
+        rng: Optional[np.random.Generator] = None,
+    ):
+        if n_steps < 1:
+            raise ValueError("`n_steps` must be >= 1.")
+        super().__init__(
+            env=env,
+            policy=policy,
+            gamma=gamma,
+            init_alpha=init_alpha,
+            min_alpha=min_alpha,
+            alpha_decay_ratio=alpha_decay_ratio,
+            v_critic=v_critic,
+            max_steps_per_episode=max_steps_per_episode,
+            rng=rng,
+        )
+        self.n_steps = n_steps
+
+    def _update_from_buffer(
+        self,
+        buffer: deque[Transition],
+        v_critic: StateValueCritic,
+        discounts: NDArray[np.float64],
+        alpha: float,
+    ) -> None:
+        k = len(buffer)
+        rewards = np.array([t.reward for t in buffer], dtype=np.float64)
+        last = buffer[-1]
+        bootstrap = 0.0 if last.terminated else (self.gamma ** k) * float(v_critic.predict(last.next_state))
+        target = float(np.dot(discounts[:k], rewards)) + bootstrap
+        v_critic.update(buffer[0].state, target, alpha=alpha)
+
     def learn(
-            self,
-            episodes: int,
-            n_steps: int=3
-    ) -> tuple[Annotated[NumpyNDArrayWrappedDict, "1D Array"], Annotated[NumpyNDArrayWrappedDict, "2D Array"]]:
-        V = NumpyNDArrayWrappedDict(
-            [self._state.get_all_possible_state_values()],
-            default_initial_value=0.0
+        self,
+        episodes: int,
+        track: bool = True,
+    ) -> tuple[StateValueCritic, Optional[NDArray[np.float64]]]:
+        v_critic = self._make_critic()
+        alphas = self._make_alpha_schedule(episodes)
+        discounts = self.gamma ** np.arange(self.n_steps, dtype=np.float64)
+        is_tabular = isinstance(v_critic, TabularStateCritic)
+        v_track = (
+            np.zeros((episodes, len(v_critic.values)), dtype=np.float64) if (track and is_tabular) else None
         )
-        V_track = NumpyNDArrayWrappedDict(
-            [list(range(episodes)), self._state.get_all_possible_state_values()],
-            default_initial_value=0.0
-        )
-        V_array, V_track_array = V.to_numpy(), V_track.to_numpy()
-        alphas = decay_schedule(
-            self.init_alpha, self.min_alpha, self.alpha_decay_ratio, episodes
-        )
-        discounts = np.logspace(0, n_steps-1, num=n_steps+1, base=self.gamma, endpoint=False)
 
-        for i in range(episodes):
-            self._state.state_index = self.initial_state_index
-            done = False
-            path = []
+        for ep in range(episodes):
+            state = self.env.reset()
+            alpha = float(alphas[ep])
+            buffer: deque[Transition] = deque()
+            steps = 0
 
-            while not done or path is not None:
-                path = path[1:]     # worth revisiting this line
-
-                new_state_value = self._state._get_state_value_from_index(self._state.nb_state_values-1)
-                while not done and len(path) < n_steps:
-                    old_state_value = self._state.state_value
-                    action_value = self.policy.get_action_value(self._state.state_value)
-                    action_func = self._actions_dict[action_value]
-                    self._state = action_func(self._state)
-                    new_state_value = self._state.state_value
-                    reward = self._indrewardfcn(old_state_value, action_value, new_state_value)
-                    done = self._state.is_terminal
-
-                    path.append(
-                        TimeDifferencePathElements(
-                            this_state_value=old_state_value,
-                            reward=reward,
-                            next_state_value=new_state_value,
-                            done=done
-                        )
+            while self.max_steps_per_episode is None or steps < self.max_steps_per_episode:
+                action = self.policy.sample(state)
+                next_state, reward, terminated = self.env.step(action)
+                buffer.append(
+                    Transition(
+                        state=state,
+                        action=action,
+                        reward=float(reward),
+                        next_state=next_state,
+                        terminated=bool(terminated),
                     )
-                    if done:
-                        break
+                )
+                state = next_state
+                steps += 1
 
-                n = len(path)
-                estimated_state_value = path[0].this_state_value
-                rewards = np.array([this_moment.reward for this_moment in path])
-                partial_return = discounts[n:] * rewards
-                bs_val = discounts[-1] * V[new_state_value] * (not done)
-                ntd_target = np.sum(np.append(partial_return, bs_val))
-                ntd_error = ntd_target - V[estimated_state_value]
-                V[(estimated_state_value,)] = V[estimated_state_value] + alphas[i] * ntd_error
-                if len(path) == 1 and path[0].done:
-                    path = None
+                if len(buffer) == self.n_steps:
+                    self._update_from_buffer(buffer, v_critic, discounts, alpha)
+                    buffer.popleft()
 
-            V_track_array[i, :] = V_array
+                if terminated:
+                    break
 
-        return V, V_track
+            while buffer:
+                self._update_from_buffer(buffer, v_critic, discounts, alpha)
+                buffer.popleft()
+
+            if v_track is not None and isinstance(v_critic, TabularStateCritic):
+                v_track[ep] = v_critic.values
+
+        return v_critic, v_track

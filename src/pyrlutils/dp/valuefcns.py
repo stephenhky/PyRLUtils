@@ -1,149 +1,112 @@
-
-import random
-from copy import copy
-from itertools import product
-from typing import Annotated
+from typing import Optional
 
 import numpy as np
 from numpy.typing import NDArray
 
-from ..state import DiscreteStateValueType
-from ..transition import TransitionProbabilityFactory
-from ..policy import DiscreteDeterminsticPolicy
+from ..env import TabularMDP
+from ..policy import TabularPolicy
+from ..spaces import DiscreteValue
 
 
-class OptimalPolicyOnValueFunctions:
+class DynamicProgrammingSolver:
+    """Exact tabular Dynamic Programming (Policy Iteration and Value Iteration) over a TabularMDP."""
+
     def __init__(
-            self,
-            discount_factor: float,
-            transprobfac: TransitionProbabilityFactory
+        self,
+        mdp: TabularMDP,
+        gamma: float = 0.99,
+        theta: float = 1e-10,
+        max_iter: int = 10_000,
+        rng: Optional[np.random.Generator] = None,
     ):
-        try:
-            assert 0. <= discount_factor <= 1.
-        except AssertionError:
-            raise ValueError('Discount factor must be between 0 and 1.')
-        self._gamma = discount_factor
-        self._transprobfac = transprobfac
-        self._states, self._actions_dict, self._indrewardfcn = self._transprobfac.generate_mdp_objects()
-        self._state_names = self._states.get_all_possible_state_values()
-        self._states_to_indices = {state: idx for idx, state in enumerate(self._state_names)}
-        self._action_names = list(self._actions_dict.keys())
-        self._actions_to_indices = {action_value: idx for idx, action_value in enumerate(self._action_names)}
+        if not (0.0 <= gamma <= 1.0):
+            raise ValueError("Discount factor `gamma` must be between 0.0 and 1.0.")
+        self.mdp = mdp
+        self.gamma = gamma
+        self.theta = theta
+        self.max_iter = max_iter
+        self._rng = rng or np.random.default_rng()
 
-        self._evaluated = False
-        self._improved = False
+        self._state_space = mdp.state_space
+        self._action_space = mdp.action_space
+        self._expected_rewards, self._continuation_probs = mdp.to_arrays()
 
-        self._theta = 1e-10
-        self._policy_evaluation_maxiter = 10000
+    def _compute_q(self, V: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Vectorized Bellman expectation backup: Q(s, a) = E[r + gamma * V(s') * (1 - done)]."""
+        return self._expected_rewards + self.gamma * (self._continuation_probs @ V)
 
-    def _policy_evaluation(self, policy: DiscreteDeterminsticPolicy) -> Annotated[NDArray[np.float64], "1D Array"]:
-        prev_V = np.zeros(len(self._states_to_indices))
+    def _evaluate_action_indices(self, action_indices: NDArray[np.int64]) -> NDArray[np.float64]:
+        n_states = len(self._state_space)
+        state_idx = np.arange(n_states)
+        r_pi = self._expected_rewards[state_idx, action_indices]
+        p_pi = self._continuation_probs[state_idx, action_indices, :]
 
-        for _ in range(self._policy_evaluation_maxiter):
-            V = np.zeros(len(self._states_to_indices))
-            for state_value in self._state_names:
-                state_index = self._states_to_indices[state_value]
-                action_value = policy.get_action_value(state_value)
-                for next_state_tuple in self._transprobfac.transition_probabilities[state_value][action_value]:
-                    prob = next_state_tuple.probability
-                    reward = next_state_tuple.reward
-                    next_state_value = next_state_tuple.next_state_value
-                    next_state_index = self._states_to_indices[next_state_value]
-                    terminal = next_state_tuple.terminal
-
-                    V[state_index] += prob * (reward + (self._gamma*prev_V[next_state_index] if not terminal else 0.))
-
-            if np.max(np.abs(V-prev_V)) < self._theta:
-                break
-
-            prev_V = V.copy()
-
+        V = np.zeros(n_states, dtype=np.float64)
+        for _ in range(self.max_iter):
+            new_V = r_pi + self.gamma * (p_pi @ V)
+            if float(np.max(np.abs(new_V - V))) < self.theta:
+                return new_V
+            V = new_V
         return V
 
-    def _policy_improvement(self, V: Annotated[NDArray[np.float64], "1D Array"]) -> DiscreteDeterminsticPolicy:
-        Q = np.zeros((len(self._states_to_indices), len(self._actions_to_indices)))
+    def _action_indices_to_policy(self, action_indices: NDArray[np.int64]) -> TabularPolicy:
+        return TabularPolicy.from_deterministic(
+            {
+                state: self._action_space.value_at(int(a_idx))
+                for state, a_idx in zip(self._state_space.values, action_indices)
+            }
+        )
 
-        for state_value in self._state_names:
-            state_index = self._states_to_indices[state_value]
-            for action_value in self._action_names:
-                action_index = self._actions_to_indices[action_value]
-                for next_state_tuple in self._transprobfac.transition_probabilities[state_value][action_value]:
-                    prob = next_state_tuple.probability
-                    reward = next_state_tuple.reward
-                    next_state_value = next_state_tuple.next_state_value
-                    next_state_index = self._states_to_indices[next_state_value]
-                    terminal = next_state_tuple.terminal
+    def _values_to_dict(self, V: NDArray[np.float64]) -> dict[DiscreteValue, float]:
+        return {state: float(val) for state, val in zip(self._state_space.values, V)}
 
-                    Q[state_index, action_index] += prob * (reward + (self._gamma*V[next_state_index] if not terminal else 0.))
+    def policy_evaluation(self, policy: TabularPolicy) -> dict[DiscreteValue, float]:
+        """Evaluate an arbitrary (deterministic or stochastic) TabularPolicy."""
+        n_states = len(self._state_space)
+        n_actions = len(self._action_space)
+        pi_matrix = np.zeros((n_states, n_actions), dtype=np.float64)
+        for s_idx, state in enumerate(self._state_space.values):
+            for a_idx, action in enumerate(self._action_space.values):
+                pi_matrix[s_idx, a_idx] = policy.get_probability(state, action)
 
-        optimal_policy = DiscreteDeterminsticPolicy(self._actions_dict)
-        optimal_action_indices = np.argmax(Q, axis=1)
-        for state_value, action_index in zip(self._state_names, optimal_action_indices):
-            action_value = self._action_names[action_index]
-            optimal_policy.add_deterministic_rule(state_value, action_value)
-        return optimal_policy
-
-    def _policy_iteration(self) -> tuple[Annotated[NDArray[np.float64], "1D Array"], DiscreteDeterminsticPolicy]:
-        policy = DiscreteDeterminsticPolicy(self._actions_dict)
-        for state_value in self._state_names:
-            policy.add_deterministic_rule(state_value, random.choice(self._action_names))
-        V = None
-
-        done = False
-        while not done:
-            old_policy = copy(policy)
-
-            V = self._policy_evaluation(policy)
-            policy = self._policy_improvement(V)
-
-            if policy == old_policy:
-                done = True
-
-        return V, policy
-
-
-    def _value_iteration(self) -> tuple[Annotated[NDArray[np.float64], "1D Array"], DiscreteDeterminsticPolicy]:
-        V = np.zeros(len(self._state_names))
-
-        for _ in range(self._policy_evaluation_maxiter):
-            Q = np.zeros((len(self._state_names), len(self._action_names)))
-            for state_value, action_value in product(self._state_names, self._action_names):
-                state_index = self._states_to_indices[state_value]
-                action_index = self._actions_to_indices[action_value]
-                for next_state_tuple in self._transprobfac.transition_probabilities[state_value][action_value]:
-                    prob = next_state_tuple.probability
-                    reward = next_state_tuple.reward
-                    next_state_value = next_state_tuple.next_state_value
-                    next_state_index = self._states_to_indices[next_state_value]
-                    terminal = next_state_tuple.terminal
-
-                    Q[state_index, action_index] += prob * (reward + (self._gamma * V[next_state_index] if not terminal else 0.))
-
-            if np.max(np.abs(V-np.max(Q, axis=1))) < self._theta:
+        V = np.zeros(n_states, dtype=np.float64)
+        for _ in range(self.max_iter):
+            Q = self._compute_q(V)
+            new_V = np.sum(pi_matrix * Q, axis=1)
+            if float(np.max(np.abs(new_V - V))) < self.theta:
+                V = new_V
                 break
+            V = new_V
+        return self._values_to_dict(V)
 
-            V = np.max(Q, axis=1)
+    def policy_iteration(self) -> tuple[dict[DiscreteValue, float], TabularPolicy]:
+        n_states = len(self._state_space)
+        n_actions = len(self._action_space)
+        action_indices = self._rng.integers(0, n_actions, size=n_states, dtype=np.int64)
+        V = np.zeros(n_states, dtype=np.float64)
 
-        Qmaxj = np.argmax(Q, axis=1)
+        for _ in range(self.max_iter):
+            V = self._evaluate_action_indices(action_indices)
+            Q = self._compute_q(V)
+            new_action_indices = np.argmax(Q, axis=1).astype(np.int64)
+            if np.array_equal(new_action_indices, action_indices):
+                break
+            action_indices = new_action_indices
 
-        policy = DiscreteDeterminsticPolicy(self._actions_dict)
-        for state_value, action_index in zip(self._state_names, Qmaxj):
-            policy.add_deterministic_rule(state_value, self._action_names[action_index])
+        return self._values_to_dict(V), self._action_indices_to_policy(action_indices)
 
-        return V, policy
+    def value_iteration(self) -> tuple[dict[DiscreteValue, float], TabularPolicy]:
+        n_states = len(self._state_space)
+        V = np.zeros(n_states, dtype=np.float64)
+        Q = np.zeros((n_states, len(self._action_space)), dtype=np.float64)
 
-    def policy_iteration(self) -> tuple[dict[DiscreteStateValueType, float], DiscreteDeterminsticPolicy]:
-        V, policy = self._policy_iteration()
-        state_values_dict = {
-            self._state_names[i]: V[i]
-            for i in range(V.shape[0])
-        }
-        return state_values_dict, policy
+        for _ in range(self.max_iter):
+            Q = self._compute_q(V)
+            new_V = np.max(Q, axis=1)
+            if float(np.max(np.abs(new_V - V))) < self.theta:
+                V = new_V
+                break
+            V = new_V
 
-    def value_iteration(self) -> tuple[dict[DiscreteStateValueType, float], DiscreteDeterminsticPolicy]:
-        V, policy = self._value_iteration()
-        state_values_dict = {
-            self._state_names[i]: V[i]
-            for i in range(V.shape[0])
-        }
-        return state_values_dict, policy
+        best_actions = np.argmax(Q, axis=1).astype(np.int64)
+        return self._values_to_dict(V), self._action_indices_to_policy(best_actions)

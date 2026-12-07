@@ -1,360 +1,92 @@
-
-from itertools import product
 import unittest
 
-from pyrlutils.transition import TransitionProbabilityFactory, NextStateTuple
-from pyrlutils.dp.valuefcns import OptimalPolicyOnValueFunctions
-from pyrlutils.state import Discrete2DCartesianState, DiscreteState
+from pyrlutils import Grid2DSpace, TabularMDP, TransitionOutcome, collect_episode
+from pyrlutils.dp import DynamicProgrammingSolver
 
 
 class Test2DMaze(unittest.TestCase):
     def setUp(self):
-        maze_state = Discrete2DCartesianState(0, 5, 0, 4, initial_coordinate=[0, 0])
+        grid = Grid2DSpace(0, 5, 0, 4)
+        self.grid = grid
 
-        transprobfactory = TransitionProbabilityFactory()
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([0, 0]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 0]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([0, 0]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([0, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([0, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([0, 1]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 1]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([1, 1]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([0, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([0, 2]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([0, 2]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 2]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([0, 2]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([0, 1]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([0, 3]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([0, 3]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 3]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([1, 3]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([0, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([0, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([0, 4]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 4]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([1, 4]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([0, 3]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([0, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([1, 0]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([1, 0]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([2, 0]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([1, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([1, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([1, 1]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 1]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([1, 1]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([1, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([1, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([1, 2]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([1, 2]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([2, 2]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([1, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([1, 3]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([1, 3]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 3]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([1, 3]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([1, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([1, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([1, 4]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([0, 4]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([1, 4]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([1, 4]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([1, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([2, 0]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([1, 0]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([3, 0]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([2, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([2, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([2, 1]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([2, 1]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([2, 1]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([2, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([2, 2]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([2, 2]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([1, 2]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([2, 2]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([2, 1]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([2, 3]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([2, 3]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([2, 3]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([3, 3]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([2, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([2, 3]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([2, 4]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([2, 4]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([3, 4]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([2, 4]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([2, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([3, 0]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([2, 0]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([4, 0]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([3, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([3, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([3, 1]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([3, 1]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([3, 1]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([3, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([3, 2]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([3, 2]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([3, 2]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([4, 2]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([3, 1]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([3, 3]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([3, 3]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([2, 3]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([4, 3]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([3, 3]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([3, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([3, 4]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([2, 4]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([3, 4]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([3, 3]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([3, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([4, 0]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([3, 0]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 0]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([4, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([4, 0]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([4, 1]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([4, 1]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 1]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([4, 1]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([4, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([4, 2]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([3, 2]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([4, 2]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([4, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([4, 3]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([4, 3]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([3, 3]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([4, 3]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([4, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([4, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([4, 4]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([4, 4]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 4]), 1., 1., True)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([4, 3]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([4, 4]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([5, 0]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([4, 0]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 0]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([5, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([5, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([5, 1]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([4, 1]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 1]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([5, 0]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([5, 1]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([5, 2]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([5, 2]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 2]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([5, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([5, 3]), 1., 0., False)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([5, 3]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([5, 3]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 3]), 1., 0., False)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([5, 2]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([5, 4]), 1., 1., True)]
-            }
-        )
-        transprobfactory.add_state_transitions(
-            maze_state.encode_coordinates([5, 4]),
-            {
-                'up': [NextStateTuple(maze_state.encode_coordinates([4, 4]), 1., 0., False)],
-                'down': [NextStateTuple(maze_state.encode_coordinates([5, 4]), 1., 1., True)],
-                'left': [NextStateTuple(maze_state.encode_coordinates([5, 3]), 1., 0., False)],
-                'right': [NextStateTuple(maze_state.encode_coordinates([5, 4]), 1., 1., True)]
-            }
-        )
+        # (x, y) -> (up, down, left, right) destination coordinates
+        maze_moves = {
+            (0, 0): ((0, 0), (0, 0), (0, 0), (0, 1)),
+            (0, 1): ((0, 1), (1, 1), (0, 0), (0, 2)),
+            (0, 2): ((0, 2), (0, 2), (0, 1), (0, 3)),
+            (0, 3): ((0, 3), (1, 3), (0, 2), (0, 4)),
+            (0, 4): ((0, 4), (1, 4), (0, 3), (0, 4)),
+            (1, 0): ((1, 0), (2, 0), (1, 0), (1, 1)),
+            (1, 1): ((0, 1), (1, 1), (1, 0), (1, 1)),
+            (1, 2): ((1, 2), (2, 2), (1, 2), (1, 3)),
+            (1, 3): ((0, 3), (1, 3), (1, 2), (1, 4)),
+            (1, 4): ((0, 4), (1, 4), (1, 4), (1, 4)),
+            (2, 0): ((1, 0), (3, 0), (2, 0), (2, 1)),
+            (2, 1): ((2, 1), (2, 1), (2, 0), (2, 2)),
+            (2, 2): ((1, 2), (2, 2), (2, 1), (2, 3)),
+            (2, 3): ((2, 3), (3, 3), (2, 2), (2, 3)),
+            (2, 4): ((2, 4), (3, 4), (2, 4), (2, 4)),
+            (3, 0): ((2, 0), (4, 0), (3, 0), (3, 1)),
+            (3, 1): ((3, 1), (3, 1), (3, 0), (3, 2)),
+            (3, 2): ((3, 2), (4, 2), (3, 1), (3, 3)),
+            (3, 3): ((2, 3), (4, 3), (3, 3), (3, 4)),
+            (3, 4): ((2, 4), (3, 4), (3, 3), (3, 4)),
+            (4, 0): ((3, 0), (5, 0), (4, 0), (4, 0)),
+            (4, 1): ((4, 1), (5, 1), (4, 1), (4, 1)),
+            (4, 2): ((3, 2), (4, 2), (4, 2), (4, 3)),
+            (4, 3): ((3, 3), (4, 3), (4, 2), (4, 4)),
+            (4, 4): ((4, 4), (5, 4), (4, 3), (4, 4)),
+            (5, 0): ((4, 0), (5, 0), (5, 0), (5, 1)),
+            (5, 1): ((4, 1), (5, 1), (5, 0), (5, 1)),
+            (5, 2): ((5, 2), (5, 2), (5, 2), (5, 3)),
+            (5, 3): ((5, 3), (5, 3), (5, 2), (5, 4)),
+            (5, 4): ((4, 4), (5, 4), (5, 3), (5, 4)),
+        }
 
-        self.transprobfactory = transprobfactory
-        self.maze_state = maze_state
-        self.maze_state.set_terminal_given_coordinates([5, 4], True)
+        goal = (5, 4)
+        mdp = TabularMDP(initial_state=grid.encode([0, 0]))
+        for coord, (up, down, left, right) in maze_moves.items():
+            actions = {}
+            for name, dest in zip(("up", "down", "left", "right"), (up, down, left, right)):
+                is_goal = dest == goal
+                actions[name] = [
+                    TransitionOutcome(
+                        next_state=grid.encode(dest),
+                        probability=1.0,
+                        reward=1.0 if is_goal else 0.0,
+                        terminated=is_goal,
+                    )
+                ]
+            mdp.add_state_transitions(grid.encode(coord), actions)
 
-    def test_terminal(self):
-        print(self.maze_state._terminal_dict)
-        for i, j in product(
-                range(self.maze_state.x_lowlim, self.maze_state.x_hilim + 1),
-                range(self.maze_state.y_lowlim, self.maze_state.y_hilim + 1)
-        ):
-            self.maze_state.set_state_value(self.maze_state.encode_coordinates([i, j]))
-            print(f"i: {i}, j: {j}; encoded: {self.maze_state.encode_coordinates([i, j])}; terminal: {self.maze_state.is_terminal}")
-            if (i == self.maze_state.x_hilim) and (j == self.maze_state.y_hilim):
-                assert self.maze_state.is_terminal
-                assert self.maze_state.get_whether_terminal_given_coordinates([i, j])
+        self.mdp = mdp
+        self.goal_code = grid.encode(goal)
+
+    def test_terminal_detection(self):
+        for state in self.grid.values:
+            if state == self.goal_code:
+                assert self.mdp.is_terminal(state)
             else:
-                assert not self.maze_state.is_terminal
-                assert not self.maze_state.get_whether_terminal_given_coordinates([i, j])
+                assert not self.mdp.is_terminal(state)
 
     def test_policy_iteration(self):
-        policy_finder = OptimalPolicyOnValueFunctions(0.85, self.transprobfactory)
-        values_dict, policy = policy_finder.policy_iteration()
+        solver = DynamicProgrammingSolver(self.mdp, gamma=0.85)
+        values, policy = solver.policy_iteration()
 
-        for state_value, value in values_dict.items():
-            [x, y] = self.maze_state.decode_coordinates(state_value)
-            print('({}, {}): {}'.format(x, y, value))
-
-        state, actions_dict, _ = self.transprobfactory.generate_mdp_objects()
-        assert isinstance(state, DiscreteState)
-
-        arrived_destination = False
-        for _ in range(state.state_space_size*2):
-            action_value = policy.get_action_value(state.state_value)
-            print('Action value: {}'.format(action_value))
-            action = policy.get_action(state)
-            state = action(state)
-
-            coordinates = self.maze_state.decode_coordinates(state.state_value)
-            print('at: {}, {}'.format(coordinates[0], coordinates[1]))
-            if coordinates[0] == 5 and coordinates[1] == 4:
-                arrived_destination = True
-                break
-
-        assert arrived_destination
+        assert values[self.grid.encode([0, 0])] > 0.0
+        traj = collect_episode(self.mdp, policy, max_steps=self.grid.size * 2, greedy=True)
+        assert traj.transitions[-1].next_state == self.goal_code
+        assert traj.transitions[-1].terminated
 
     def test_value_iteration(self):
-        policy_finder = OptimalPolicyOnValueFunctions(0.85, self.transprobfactory)
-        values_dict, policy = policy_finder.value_iteration()
+        solver = DynamicProgrammingSolver(self.mdp, gamma=0.85)
+        values, policy = solver.value_iteration()
 
-        for state_value, value in values_dict.items():
-            [x, y] = self.maze_state.decode_coordinates(state_value)
-            print('({}, {}): {}'.format(x, y, value))
-
-        state, actions_dict, _ = self.transprobfactory.generate_mdp_objects()
-        assert isinstance(state, DiscreteState)
-
-        arrived_destination = False
-        for _ in range(state.state_space_size*2):
-            action_value = policy.get_action_value(state.state_value)
-            print('Action value: {}'.format(action_value))
-            action = policy.get_action(state)
-            state = action(state)
-
-            coordinates = self.maze_state.decode_coordinates(state.state_value)
-            print('at: {}, {}'.format(coordinates[0], coordinates[1]))
-            if coordinates[0] == 5 and coordinates[1] == 4:
-                arrived_destination = True
-                break
-
-        assert arrived_destination
+        assert values[self.grid.encode([0, 0])] > 0.0
+        traj = collect_episode(self.mdp, policy, max_steps=self.grid.size * 2, greedy=True)
+        assert traj.transitions[-1].next_state == self.goal_code
+        assert traj.transitions[-1].terminated
 
 
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()
