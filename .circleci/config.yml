@@ -1,4 +1,4 @@
-version: 2
+version: 2.1
 
 shared: &shared
   working_directory: ~/pyrlutils
@@ -50,7 +50,7 @@ jobs:
       - image: cimg/python:3.13
 
 workflows:
-  version: 2
+  version: 2.1
   build:
     jobs:
       - py310
